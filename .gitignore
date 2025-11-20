@@ -1,0 +1,54 @@
+# 编译后的类文件
+*.class
+
+# 打包文件
+*.jar
+*.war
+*.ear
+*.zip
+*.tar.gz
+*.rar
+
+# Maven 目标目录
+target/
+build/
+
+# VS Code
+.vscode/
+
+# 日志文件
+*.log
+logs/
+
+# 临时文件
+*.tmp
+*.temp
+
+# 系统文件
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# 环境变量文件
+.env
+
+# 单元测试报告
+TEST-*.xml
+
+# 依赖下载（如 Gradle）
+.gradle/
+
+
+
+#生成的txt文件
+*.txt
+
+#pdf文件
+*.pdf
+
+#.editor_workspace
+.editor_workspace/
