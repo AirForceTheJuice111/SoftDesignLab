@@ -32,11 +32,12 @@
   + 验证命令参数有效性
   + 调用Workspace、Editor或Logging模块处理命令
   + 处理命令执行后的状态更新
-  + 管理命令历史（通过CommandHistory）
+  + 通过活动文件的 `CommandHistory` 管理命令历史（每个文件拥有独立的CommandHistory）
 + 关键方法：
   + process(String input) → 处理用户输入的命令
   + persistWorkspaceState() → 持久化工作区状态
   + handleLoad/handleSave/handleAppend等 → 各命令的处理方法
+  + handleUndo/handleRedo → 通过活动文件的CommandHistory执行undo/redo
 
 ### 1.2 Workspace (工作区)
 + 职责：管理当前会话的全局状态，协调命令与编辑器之间的交互
@@ -110,12 +111,13 @@
   + SimpleEventBus → 使用Map<EventType, List<Observer>>管理订阅关系
 
 ### 1.6 CommandHistory (命令历史)
-+ 职责：管理undo/redo历史
++ 职责：管理undo/redo历史（每个WorkspaceFile拥有独立的CommandHistory实例）
 + 功能：
   + 存储命令历史（使用Deque实现栈结构）
   + 实现undo/redo功能
   + 管理命令的执行和撤销
   + 只记录可撤销的命令（通过isUndoable()判断）
+  + **关键点：** 每个WorkspaceFile都有自己独立的CommandHistory，确保不同文件的undo/redo操作互不影响
 + 关键方法：
   + record(Command command) → 记录命令到undo栈
   + undo() → 撤销上一条命令，返回boolean
@@ -264,9 +266,17 @@ public class WorkspaceCaretaker {
 public class WorkspaceFile {
     private final Path path;
     private final Editor editor;
+    private final CommandHistory commandHistory;  // 每个文件拥有独立的命令历史
     private boolean loggingEnabled;
     
+    public WorkspaceFile(Path path, Editor editor) {
+        this.path = path;
+        this.editor = editor;
+        this.commandHistory = new CommandHistory();  // 每个文件创建时初始化独立的CommandHistory
+    }
+    
     // getter/setter 方法
+    public CommandHistory getCommandHistory();
 }
 ```
 
@@ -306,6 +316,7 @@ public class WorkspaceState {
   + `AbstractTextCommand` 作为抽象基类，提供快照和恢复机制
   + `AppendCommand`, `InsertCommand`, `DeleteCommand`, `ReplaceCommand` 等具体命令实现
   + `CommandHistory` 管理命令历史栈，实现undo/redo功能
+  + **关键点：** 每个 `WorkspaceFile` 拥有独立的 `CommandHistory` 实例，确保不同文件的undo/redo操作完全独立，互不影响
   + 用于实现文本编辑操作的undo/redo功能
 + 装饰器模式 (Decorator)：
   + `EditorDecorator` 作为装饰器基类，包装 `Editor` 接口
@@ -324,7 +335,7 @@ public class WorkspaceState {
 ## 4.依赖关系
 + CommandProcessor 依赖于：
   + `Workspace`：处理工作区相关命令（load, save, init, close, edit等）
-  + `CommandHistory`：管理undo/redo历史
+  + `WorkspaceFile`：通过活动文件获取其 `CommandHistory`（不再直接依赖全局CommandHistory）
   + `EventBus`：发布命令执行事件
   + `LoggingService`：处理日志相关命令（log-on, log-off, log-show）
   + `WorkspaceCaretaker`：管理备忘录的保存和恢复
@@ -334,10 +345,14 @@ public class WorkspaceState {
   + `WorkspaceMemento`：用于状态持久化（备忘录对象）
   + `WorkspaceState`：状态序列化和反序列化
   + `Editor`：通过 `WorkspaceFile` 封装编辑器实例
+  + `CommandHistory`：通过 `WorkspaceFile` 间接依赖，每个文件拥有独立的CommandHistory
 + Editor (TextEditor) 依赖于：
   + 无外部依赖（纯数据操作）
 + EditorDecorator 依赖于：
   + `Editor`：包装编辑器实例
++ WorkspaceFile 依赖于：
+  + `Editor`：封装编辑器实例
+  + `CommandHistory`：每个文件拥有独立的命令历史实例
 + CommandHistory 依赖于：
   + `Command`：管理命令历史栈
 + LoggingService 依赖于：

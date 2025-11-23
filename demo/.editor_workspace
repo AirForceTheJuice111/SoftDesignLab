@@ -1,0 +1,3 @@
+ACTIVE=D:\Soft_Design_lab\demo\test1.txt
+FILE=D:\Soft_Design_lab\demo\test1.txt|false|true
+FILE=D:\Soft_Design_lab\demo\test2.txt|false|false

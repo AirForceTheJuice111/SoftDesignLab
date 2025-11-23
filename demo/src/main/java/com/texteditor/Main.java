@@ -1,6 +1,5 @@
 package com.texteditor;
 
-import com.texteditor.command.CommandHistory;
 import com.texteditor.command.CommandProcessor;
 import com.texteditor.event.Event;
 import com.texteditor.event.EventBus;
@@ -25,13 +24,12 @@ public class Main {
         LoggingService loggingService = new LoggingService(eventBus);
         Workspace workspace = new WorkspaceImpl(eventBus, loggingService);
         WorkspaceCaretaker caretaker = new WorkspaceCaretaker();
-        CommandHistory history = new CommandHistory();
 
         restoreWorkspace(workspace, caretaker);
         eventBus.publish(new Event(EventType.SESSION_STARTED, Map.of()));
 
         try (Scanner scanner = new Scanner(System.in)) {
-            CommandProcessor processor = new CommandProcessor(workspace, history, eventBus, loggingService, scanner, caretaker);
+            CommandProcessor processor = new CommandProcessor(workspace, eventBus, loggingService, scanner, caretaker);
             System.out.println("命令行文本编辑器已启动，输入命令开始操作 (exit 退出)");
             boolean running = true;
             while (running) {

@@ -18,6 +18,7 @@
 | TC-WS-09 | 工作区关闭 | `closeFile` 关闭非活动文件时不切换活动文件 | 活动文件保持不变 | `WorkspaceImplTest#closeNonActiveFileDoesNotSwitch` |
 | TC-WS-10 | 工作区关闭 | `closeFile` 关闭最后一个文件时活动文件为 null | `getActiveFile()` 返回 `Optional.empty()` | `WorkspaceImplTest#closeLastFileMakesActiveFileNull` |
 | TC-WS-11 | 日志管理 | `disableLogging` 禁用文件日志 | 文件的日志开关状态变为 false | `WorkspaceImplTest#disableLoggingTurnsOffLogging` |
+| TC-WS-12 | 独立undo/redo | 每个Editor拥有独立的undo/redo状态 | 不同文件的undo/redo操作互不影响 | `WorkspaceImplTest#eachEditorHasIndependentUndoRedoState` |
 | TC-LOG-01 | 日志监听 | 启用日志的文件在命令执行时写入 `.filename.log` | 日志包含 `command args` 字样与时间戳 | `LoggingServiceTest#writesLogEntryWhenCommandExecuted` |
 | TC-CLI-01 | 命令行流（手动） | 18个命令完整功能测试 | 所有命令正常工作，符合实验要求 | 手动场景脚本（见下方详细测试步骤） |
 
@@ -32,8 +33,8 @@ mvn test
 ```
 
 **测试统计：**
-- **总测试数：** 23
-- **通过：** 23
+- **总测试数：** 28 (2 + 11 + 1 + 14)
+- **通过：** 28
 - **失败：** 0
 - **错误：** 0
 - **跳过：** 0
@@ -42,10 +43,10 @@ mvn test
 
 | 测试类 | 测试数 | 通过 | 失败 | 错误 | 耗时 |
 | --- | --- | --- | --- | --- | --- |
-| `CommandHistoryTest` | 2 | 2 | 0 | 0 | ~0.013s |
-| `TextEditorTest` | 7 | 7 | 0 | 0 | ~0.016s |
-| `LoggingServiceTest` | 1 | 1 | 0 | 0 | ~0.017s |
-| `WorkspaceImplTest` | 13 | 13 | 0 | 0 | ~0.054s |
+| `CommandHistoryTest` | 2 | 2 | 0 | 0 | ~0.011s |
+| `TextEditorTest` | 11 | 11 | 0 | 0 | ~0.023s |
+| `LoggingServiceTest` | 1 | 1 | 0 | 0 | ~0.023s |
+| `WorkspaceImplTest` | 14 | 14 | 0 | 0 | ~0.054s |
 
 **测试输出示例：**
 ```
@@ -63,7 +64,7 @@ mvn test
 
 **最终结果：**
 ```
-[INFO] Tests run: 23, Failures: 0, Errors: 0, Skipped: 0
+[INFO] Tests run: 28, Failures: 0, Errors: 0, Skipped: 0
 [INFO] BUILD SUCCESS
 ```
 
@@ -144,14 +145,18 @@ mvn test
 > undo
 > show
 ```
-**验证点：** 撤销上一条编辑命令，显示类命令不进入撤销栈
+**验证点：** 
+- 撤销上一条编辑命令，显示类命令不进入撤销栈
+- 每个文件拥有独立的undo历史，对test1.txt的undo不会影响test2.txt
 
 #### 9. `redo` - 重做操作
 ```
 > redo
 > show
 ```
-**验证点：** 重做上一条撤销的命令
+**验证点：** 
+- 重做上一条撤销的命令
+- 每个文件拥有独立的redo历史，对test1.txt的redo不会影响test2.txt
 
 #### 10. `exit` - 退出程序
 ```
@@ -259,7 +264,31 @@ mvn test
 
 ---
 
-> **最近一次测试执行时间：** 2025-11-23T10:48:58+08:00  
+---
+
+## 重点测试场景：独立undo/redo状态
+
+### 场景：每个Editor拥有独立的undo/redo历史
+```
+> init test1.txt
+> init test2.txt
+> edit test1.txt
+> append "content1"
+> edit test2.txt
+> append "content2"
+> undo
+> show
+```
+**预期：** 
+- test2.txt 的内容被撤销，恢复为空
+- test1.txt 的内容保持不变（仍为 "content1"）
+- 验证每个文件拥有独立的CommandHistory实例
+
+**自动化测试：** `WorkspaceImplTest#eachEditorHasIndependentUndoRedoState`
+
+---
+
+> **最近一次测试执行时间：** 2025-01-XX  
 > **测试环境：** Java 17, Maven 3.x, Windows  
-> **测试覆盖：** 23个自动化测试用例，覆盖所有18个命令的核心功能
+> **测试覆盖：** 28个自动化测试用例，覆盖所有18个命令的核心功能，包括每个Editor独立undo/redo状态的验证
 

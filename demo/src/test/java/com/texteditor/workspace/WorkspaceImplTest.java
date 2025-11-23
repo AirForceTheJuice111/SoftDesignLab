@@ -279,5 +279,48 @@ class WorkspaceImplTest {
         
         assertFalse(workspace.getOpenFiles().get(0).isLoggingEnabled());
     }
+
+    @Test
+    @DisplayName("each editor has independent undo/redo state")
+    void eachEditorHasIndependentUndoRedoState() throws IOException {
+        Path file1 = tempDir.resolve("undo1.txt");
+        Path file2 = tempDir.resolve("undo2.txt");
+        Files.writeString(file1, "original1", StandardCharsets.UTF_8);
+        Files.writeString(file2, "original2", StandardCharsets.UTF_8);
+        
+        WorkspaceFile wf1 = workspace.loadFile(file1.toString());
+        WorkspaceFile wf2 = workspace.loadFile(file2.toString());
+        
+        // Verify each file has its own CommandHistory instance
+        assertNotSame(wf1.getCommandHistory(), wf2.getCommandHistory());
+        
+        // Create commands for each file
+        com.texteditor.command.commands.AppendCommand cmd1 = 
+            new com.texteditor.command.commands.AppendCommand(wf1, "modified1");
+        com.texteditor.command.commands.AppendCommand cmd2 = 
+            new com.texteditor.command.commands.AppendCommand(wf2, "modified2");
+        
+        // Execute commands
+        cmd1.execute();
+        wf1.getCommandHistory().record(cmd1);
+        cmd2.execute();
+        wf2.getCommandHistory().record(cmd2);
+        
+        // Verify both files are modified
+        assertEquals("original1\nmodified1", String.join("\n", wf1.getEditor().snapshot()));
+        assertEquals("original2\nmodified2", String.join("\n", wf2.getEditor().snapshot()));
+        
+        // Undo on file2 should only affect file2
+        assertTrue(wf2.getCommandHistory().undo());
+        assertEquals("original2", String.join("\n", wf2.getEditor().snapshot()));
+        // file1 should remain unchanged
+        assertEquals("original1\nmodified1", String.join("\n", wf1.getEditor().snapshot()));
+        
+        // Undo on file1 should only affect file1
+        assertTrue(wf1.getCommandHistory().undo());
+        assertEquals("original1", String.join("\n", wf1.getEditor().snapshot()));
+        // file2 should remain unchanged
+        assertEquals("original2", String.join("\n", wf2.getEditor().snapshot()));
+    }
 }
 

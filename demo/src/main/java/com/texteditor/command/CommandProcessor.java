@@ -28,20 +28,17 @@ import java.util.Scanner;
 
 public class CommandProcessor {
     private final Workspace workspace;
-    private final CommandHistory history;
     private final EventBus eventBus;
     private final LoggingService loggingService;
     private final Scanner scanner;
     private final WorkspaceCaretaker caretaker;
 
     public CommandProcessor(Workspace workspace,
-                            CommandHistory history,
                             EventBus eventBus,
                             LoggingService loggingService,
                             Scanner scanner,
                             WorkspaceCaretaker caretaker) {
         this.workspace = workspace;
-        this.history = history;
         this.eventBus = eventBus;
         this.loggingService = loggingService;
         this.scanner = scanner;
@@ -275,6 +272,8 @@ public class CommandProcessor {
     }
 
     private void handleUndo() {
+        WorkspaceFile activeFile = requireActiveFile();
+        CommandHistory history = activeFile.getCommandHistory();
         if (history.undo()) {
             System.out.println("已撤销上一条编辑命令");
         } else {
@@ -283,6 +282,8 @@ public class CommandProcessor {
     }
 
     private void handleRedo() {
+        WorkspaceFile activeFile = requireActiveFile();
+        CommandHistory history = activeFile.getCommandHistory();
         if (history.redo()) {
             System.out.println("已重做上一条撤销命令");
         } else {
@@ -330,7 +331,8 @@ public class CommandProcessor {
 
     private void executeTextCommand(Command command, WorkspaceFile file) {
         command.execute();
-        history.record(command);
+        // 使用文件的独立CommandHistory
+        file.getCommandHistory().record(command);
         Map<String, Object> payload = new HashMap<>();
         payload.put("command", command.name());
         payload.put("args", command.args());
