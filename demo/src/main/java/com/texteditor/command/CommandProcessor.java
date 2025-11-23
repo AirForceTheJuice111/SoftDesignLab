@@ -8,7 +8,7 @@ import com.texteditor.event.Event;
 import com.texteditor.event.EventBus;
 import com.texteditor.event.EventType;
 import com.texteditor.logging.LoggingService;
-import com.texteditor.workspace.Memento;
+import com.texteditor.workspace.WorkspaceCaretaker;
 import com.texteditor.workspace.Workspace;
 import com.texteditor.workspace.WorkspaceFile;
 
@@ -32,17 +32,20 @@ public class CommandProcessor {
     private final EventBus eventBus;
     private final LoggingService loggingService;
     private final Scanner scanner;
+    private final WorkspaceCaretaker caretaker;
 
     public CommandProcessor(Workspace workspace,
                             CommandHistory history,
                             EventBus eventBus,
                             LoggingService loggingService,
-                            Scanner scanner) {
+                            Scanner scanner,
+                            WorkspaceCaretaker caretaker) {
         this.workspace = workspace;
         this.history = history;
         this.eventBus = eventBus;
         this.loggingService = loggingService;
         this.scanner = scanner;
+        this.caretaker = caretaker;
     }
 
     public boolean process(String input) {
@@ -84,12 +87,17 @@ public class CommandProcessor {
 
     public void persistWorkspaceState() {
         try {
-            Memento memento = workspace.saveState();
-            if (memento.getState() == null) {
+            var memento = workspace.saveState();
+            if (memento == null || memento.getSerializedState() == null) {
+                return;
+            }
+            caretaker.saveState(memento);
+            var latest = caretaker.getLatestState();
+            if (latest == null) {
                 return;
             }
             Path stateFile = workspace.getStateFilePath();
-            Files.writeString(stateFile, memento.getState(), StandardCharsets.UTF_8,
+            Files.writeString(stateFile, latest.getSerializedState(), StandardCharsets.UTF_8,
                     StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
         } catch (IOException e) {
             System.err.println("保存工作区状态失败: " + e.getMessage());
@@ -242,6 +250,7 @@ public class CommandProcessor {
         }
         LineColumn lc = parseLineColumn(tokens.get(1));
         int len = Integer.parseInt(tokens.get(2));
+        // 空字符串 "" 现在会被 tokenize 正确识别为一个空字符串 token
         String text = normalizeText(tokens.get(3));
         executeTextCommand(new ReplaceCommand(file, lc.line(), lc.column(), len, text), file);
         System.out.println("已替换文本");
@@ -303,14 +312,15 @@ public class CommandProcessor {
         List<WorkspaceFile> modified = workspace.getOpenFiles().stream()
                 .filter(f -> f.getEditor().isModified())
                 .toList();
-        if (!modified.isEmpty()) {
-            System.out.print("存在未保存文件，是否保存全部？(y/n): ");
+        // 逐一提示是否保存每个未保存的文件
+        for (WorkspaceFile file : modified) {
+            System.out.print("文件已修改，是否保存？(y/n): " + file.getDisplayName() + " ");
             String answer = scanner.nextLine().trim().toLowerCase(Locale.ROOT);
             if ("y".equals(answer)) {
-                workspace.saveAllFiles();
-                System.out.println("所有更改已保存");
+                workspace.saveFile(file.getPath().toString());
+                System.out.println("已保存: " + file.getDisplayName());
             } else {
-                System.out.println("保留未保存更改");
+                System.out.println("已放弃: " + file.getDisplayName());
             }
         }
         persistWorkspaceState();
@@ -355,6 +365,11 @@ public class CommandProcessor {
         for (int i = 0; i < input.length(); i++) {
             char ch = input.charAt(i);
             if (ch == '"') {
+                if (inQuotes) {
+                    // 遇到结束引号，将引号内的内容（即使是空的）作为 token 添加
+                    tokens.add(current.toString());
+                    current.setLength(0);
+                }
                 inQuotes = !inQuotes;
                 continue;
             }

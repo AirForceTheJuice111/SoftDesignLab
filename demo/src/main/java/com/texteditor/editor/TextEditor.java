@@ -57,12 +57,20 @@ public class TextEditor implements Editor {
 
     @Override
     public void delete(int line, int column, int length) {
-        ensureExistingPosition(line, column);
+        // 检查行号越界
+        if (line < 1 || line > lines.size()) {
+            throw new IllegalArgumentException("行号越界");
+        }
         if (length <= 0) {
             throw new IllegalArgumentException("删除长度应为正数");
         }
         int index = line - 1;
         String currentLine = lines.get(index);
+        // 检查列号越界（delete 操作列号不能超过行的长度，因为要删除的字符必须存在）
+        if (column < 1 || column > currentLine.length()) {
+            throw new IllegalArgumentException("列号越界");
+        }
+        // 检查删除长度是否超出行尾
         if (column - 1 + length > currentLine.length()) {
             throw new IllegalArgumentException("删除长度超出行尾");
         }

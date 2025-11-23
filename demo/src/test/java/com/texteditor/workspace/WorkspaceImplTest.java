@@ -16,8 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 @ExtendWith(ConsoleLoggingExtension.class)
 class WorkspaceImplTest {
@@ -65,7 +64,7 @@ class WorkspaceImplTest {
         workspace.loadFile(fileTwo.toString());
         workspace.getActiveEditor().append("updated");
 
-        Memento snapshot = workspace.saveState();
+        WorkspaceMemento snapshot = workspace.saveState();
 
         EventBus newBus = new SimpleEventBus();
         LoggingService newLogging = new LoggingService(newBus);
@@ -80,6 +79,205 @@ class WorkspaceImplTest {
                 .findFirst()
                 .orElseThrow();
         assertTrue(restoredFileOne.isLoggingEnabled());
+    }
+
+    @Test
+    @DisplayName("command init: create new buffer with optional log")
+    void initFileCreatesNewBuffer() throws IOException {
+        Path newFile = tempDir.resolve("new.txt");
+        
+        WorkspaceFile created = workspace.initFile(newFile.toString(), false);
+        
+        assertEquals(newFile.toAbsolutePath().normalize(), created.getPath());
+        assertTrue(workspace.getActiveFile().isPresent());
+        assertEquals(newFile.toAbsolutePath().normalize(), workspace.getActiveFile().get().getPath());
+        assertTrue(created.getEditor().isModified());
+        assertTrue(created.getEditor().snapshot().isEmpty()); // New buffer without with-log is empty
+    }
+
+    @Test
+    @DisplayName("command init with-log: create buffer with # log header")
+    void initFileWithLogCreatesBufferWithLogHeader() throws IOException {
+        Path newFile = tempDir.resolve("logfile.txt");
+        
+        WorkspaceFile created = workspace.initFile(newFile.toString(), true);
+        
+        assertEquals("# log", created.getEditor().snapshot().get(0));
+        assertTrue(created.isLoggingEnabled());
+    }
+
+    @Test
+    @DisplayName("command init: throw when file exists")
+    void initFileThrowsWhenFileExists() throws IOException {
+        Path existing = tempDir.resolve("exists.txt");
+        Files.writeString(existing, "content");
+        
+        assertThrows(IOException.class, () -> workspace.initFile(existing.toString(), false));
+    }
+
+    @Test
+    @DisplayName("command save: save file and clear modified flag")
+    void saveFileClearsModifiedFlag() throws IOException {
+        Path file = tempDir.resolve("save.txt");
+        Files.writeString(file, "original", StandardCharsets.UTF_8);
+        
+        workspace.loadFile(file.toString());
+        workspace.getActiveEditor().append("new line");
+        assertTrue(workspace.getActiveEditor().isModified());
+        
+        workspace.saveFile(file.toString());
+        
+        assertFalse(workspace.getActiveEditor().isModified());
+        String content = Files.readString(file, StandardCharsets.UTF_8);
+        assertTrue(content.contains("new line"));
+    }
+
+    @Test
+    @DisplayName("command save all: save all open files")
+    void saveAllFilesSavesAllOpenFiles() throws IOException {
+        Path file1 = tempDir.resolve("all1.txt");
+        Path file2 = tempDir.resolve("all2.txt");
+        Files.writeString(file1, "one", StandardCharsets.UTF_8);
+        Files.writeString(file2, "two", StandardCharsets.UTF_8);
+        
+        workspace.loadFile(file1.toString());
+        workspace.getActiveEditor().append("modified1");
+        workspace.loadFile(file2.toString());
+        workspace.getActiveEditor().append("modified2");
+        
+        workspace.saveAllFiles();
+        
+        assertFalse(workspace.getOpenFiles().get(0).getEditor().isModified());
+        assertFalse(workspace.getOpenFiles().get(1).getEditor().isModified());
+    }
+
+    @Test
+    @DisplayName("command edit: switch active file and update recent files")
+    void switchActiveFileUpdatesRecentFiles() throws IOException {
+        Path file1 = tempDir.resolve("switch1.txt");
+        Path file2 = tempDir.resolve("switch2.txt");
+        Path file3 = tempDir.resolve("switch3.txt");
+        Files.writeString(file1, "one", StandardCharsets.UTF_8);
+        Files.writeString(file2, "two", StandardCharsets.UTF_8);
+        Files.writeString(file3, "three", StandardCharsets.UTF_8);
+        
+        workspace.loadFile(file1.toString());
+        workspace.loadFile(file2.toString());
+        workspace.loadFile(file3.toString());
+        // Now file3 is active
+        
+        workspace.switchActiveFile(file1.toString());
+        assertEquals(file1.toAbsolutePath().normalize(), workspace.getActiveFile().get().getPath());
+        
+        workspace.switchActiveFile(file2.toString());
+        assertEquals(file2.toAbsolutePath().normalize(), workspace.getActiveFile().get().getPath());
+    }
+
+    @Test
+    @DisplayName("command close: switch to recently used file after closing active file")
+    void closeFileSwitchesToRecentlyUsedFile() throws IOException {
+        Path file1 = tempDir.resolve("close1.txt");
+        Path file2 = tempDir.resolve("close2.txt");
+        Path file3 = tempDir.resolve("close3.txt");
+        Files.writeString(file1, "one", StandardCharsets.UTF_8);
+        Files.writeString(file2, "two", StandardCharsets.UTF_8);
+        Files.writeString(file3, "three", StandardCharsets.UTF_8);
+        
+        // Load files in order
+        workspace.loadFile(file1.toString()); // file1 becomes active and recent
+        workspace.loadFile(file2.toString()); // file2 becomes active and recent
+        workspace.loadFile(file3.toString()); // file3 becomes active and recent
+        
+        // Switch back to file1 (this makes file1 the most recently used)
+        workspace.switchActiveFile(file1.toString()); // file1 becomes active and most recent
+        
+        // Close file1 (active file)
+        workspace.closeFile(file1.toString(), true);
+        
+        // Should switch to file3 (the last file that was active before file1)
+        assertTrue(workspace.getActiveFile().isPresent());
+        assertEquals(file3.toAbsolutePath().normalize(), workspace.getActiveFile().get().getPath());
+        assertEquals(2, workspace.getOpenFiles().size());
+    }
+
+    @Test
+    @DisplayName("command close: switch to most recently used file via load/edit")
+    void closeFileSwitchesToMostRecentlyUsedViaLoadOrEdit() throws IOException {
+        Path file1 = tempDir.resolve("recent1.txt");
+        Path file2 = tempDir.resolve("recent2.txt");
+        Path file3 = tempDir.resolve("recent3.txt");
+        Files.writeString(file1, "one", StandardCharsets.UTF_8);
+        Files.writeString(file2, "two", StandardCharsets.UTF_8);
+        Files.writeString(file3, "three", StandardCharsets.UTF_8);
+        
+        // Load all files
+        workspace.loadFile(file1.toString());
+        workspace.loadFile(file2.toString());
+        workspace.loadFile(file3.toString());
+        // file3 is active
+        
+        // Use edit to switch to file2 (makes file2 most recently used)
+        workspace.switchActiveFile(file2.toString());
+        // file2 is active and most recent
+        
+        // Use load to switch to file1 (makes file1 most recently used)
+        workspace.loadFile(file1.toString());
+        // file1 is active and most recent
+        
+        // Close file1
+        workspace.closeFile(file1.toString(), true);
+        
+        // Should switch to file2 (the most recently used before file1)
+        assertTrue(workspace.getActiveFile().isPresent());
+        assertEquals(file2.toAbsolutePath().normalize(), workspace.getActiveFile().get().getPath());
+    }
+
+    @Test
+    @DisplayName("command close: no switch when closing non-active file")
+    void closeNonActiveFileDoesNotSwitch() throws IOException {
+        Path file1 = tempDir.resolve("nonactive1.txt");
+        Path file2 = tempDir.resolve("nonactive2.txt");
+        Files.writeString(file1, "one", StandardCharsets.UTF_8);
+        Files.writeString(file2, "two", StandardCharsets.UTF_8);
+        
+        workspace.loadFile(file1.toString());
+        workspace.loadFile(file2.toString());
+        // file2 is active
+        
+        workspace.closeFile(file1.toString(), true);
+        
+        // file2 should still be active
+        assertTrue(workspace.getActiveFile().isPresent());
+        assertEquals(file2.toAbsolutePath().normalize(), workspace.getActiveFile().get().getPath());
+    }
+
+    @Test
+    @DisplayName("command close: active file becomes null when closing last file")
+    void closeLastFileMakesActiveFileNull() throws IOException {
+        Path file = tempDir.resolve("last.txt");
+        Files.writeString(file, "content", StandardCharsets.UTF_8);
+        
+        workspace.loadFile(file.toString());
+        assertTrue(workspace.getActiveFile().isPresent());
+        
+        workspace.closeFile(file.toString(), true);
+        
+        assertTrue(workspace.getActiveFile().isEmpty());
+        assertEquals(0, workspace.getOpenFiles().size());
+    }
+
+    @Test
+    @DisplayName("command log-off: disable logging for file")
+    void disableLoggingTurnsOffLogging() throws IOException {
+        Path file = tempDir.resolve("logoff.txt");
+        Files.writeString(file, "# log\ncontent", StandardCharsets.UTF_8);
+        
+        workspace.loadFile(file.toString());
+        assertTrue(workspace.getOpenFiles().get(0).isLoggingEnabled());
+        
+        workspace.disableLogging(file.toString());
+        
+        assertFalse(workspace.getOpenFiles().get(0).isLoggingEnabled());
     }
 }
 

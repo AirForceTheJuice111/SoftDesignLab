@@ -30,9 +30,9 @@ public interface Workspace {
 
     void disableLogging(String filePath);
 
-    Memento saveState();
+    WorkspaceMemento saveState();
 
-    void loadState(Memento memento) throws IOException;
+    void loadState(WorkspaceMemento memento) throws IOException;
 
     Path getStateFilePath();
 }

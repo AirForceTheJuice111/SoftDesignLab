@@ -24,6 +24,7 @@ public class WorkspaceImpl implements Workspace {
     private final LoggingService loggingService;
     private final Path stateFile;
     private Path activePath;
+    private final List<Path> recentFiles = new ArrayList<>(); // 维护最近使用的文件顺序
 
     public WorkspaceImpl(EventBus eventBus, LoggingService loggingService, Path stateFile) {
         this.eventBus = eventBus;
@@ -41,6 +42,7 @@ public class WorkspaceImpl implements Workspace {
         WorkspaceFile existing = openFiles.get(path);
         if (existing != null) {
             activePath = path;
+            updateRecentFiles(path);
             return existing;
         }
         List<String> lines = Files.exists(path)
@@ -53,6 +55,7 @@ public class WorkspaceImpl implements Workspace {
         WorkspaceFile workspaceFile = new WorkspaceFile(path, editor);
         openFiles.put(path, workspaceFile);
         activePath = path;
+        updateRecentFiles(path);
         if (!lines.isEmpty() && lines.get(0).trim().equals("# log")) {
             workspaceFile.setLoggingEnabled(true);
             loggingService.enable(path);
@@ -75,6 +78,7 @@ public class WorkspaceImpl implements Workspace {
         WorkspaceFile workspaceFile = new WorkspaceFile(path, editor);
         openFiles.put(path, workspaceFile);
         activePath = path;
+        updateRecentFiles(path);
         if (withLog) {
             workspaceFile.setLoggingEnabled(true);
             loggingService.enable(path);
@@ -109,12 +113,21 @@ public class WorkspaceImpl implements Workspace {
         if (workspaceFile.getEditor().isModified() && !allowDiscard) {
             throw new IOException("文件已修改: " + workspaceFile.getPath());
         }
-        openFiles.remove(workspaceFile.getPath());
+        Path closedPath = workspaceFile.getPath();
+        openFiles.remove(closedPath);
         if (workspaceFile.isLoggingEnabled()) {
             loggingService.disable(workspaceFile.getPath());
         }
-        if (workspaceFile.getPath().equals(activePath)) {
-            activePath = openFiles.isEmpty() ? null : new ArrayList<>(openFiles.keySet()).get(openFiles.size() - 1);
+        // 从最近使用列表中移除被关闭的文件
+        recentFiles.remove(closedPath);
+        // 如果关闭的是活动文件，切换到最近使用的文件
+        if (closedPath.equals(activePath)) {
+            if (recentFiles.isEmpty()) {
+                activePath = openFiles.isEmpty() ? null : new ArrayList<>(openFiles.keySet()).get(openFiles.size() - 1);
+            } else {
+                // 切换到最近使用列表中的最后一个文件（最近通过 load/edit 切换到的）
+                activePath = recentFiles.get(recentFiles.size() - 1);
+            }
         }
         publishStatus("close", workspaceFile.getPath());
     }
@@ -123,6 +136,7 @@ public class WorkspaceImpl implements Workspace {
     public WorkspaceFile switchActiveFile(String filePath) {
         WorkspaceFile file = requireFile(filePath);
         activePath = file.getPath();
+        updateRecentFiles(file.getPath());
         publishStatus("edit", file.getPath());
         return file;
     }
@@ -160,20 +174,17 @@ public class WorkspaceImpl implements Workspace {
     }
 
     @Override
-    public Memento saveState() {
-        List<WorkspaceState.Entry> entries = openFiles.values().stream()
-                .map(file -> new WorkspaceState.Entry(file.getPath(), file.getEditor().isModified(), file.isLoggingEnabled()))
-                .toList();
-        WorkspaceState state = new WorkspaceState(activePath, entries);
-        return new Memento(state.serialize());
+    public WorkspaceMemento saveState() {
+        String serialized = serializeState();
+        return new WorkspaceMemento(serialized);
     }
 
     @Override
-    public void loadState(Memento memento) throws IOException {
-        if (memento == null || memento.getState() == null) {
+    public void loadState(WorkspaceMemento memento) throws IOException {
+        if (memento == null || memento.getSerializedState() == null) {
             return;
         }
-        WorkspaceState state = WorkspaceState.deserialize(memento.getState());
+        WorkspaceState state = deserializeState(memento.getSerializedState());
         for (WorkspaceState.Entry entry : state.getEntries()) {
             WorkspaceFile file = loadFile(entry.path().toString());
             file.getEditor().setModified(entry.modified());
@@ -207,11 +218,38 @@ public class WorkspaceImpl implements Workspace {
         return Path.of(filePath).toAbsolutePath().normalize();
     }
 
+    /**
+     * 更新最近使用的文件列表。
+     * 将指定文件移到列表末尾（如果已存在则先移除再添加）。
+     */
+    private void updateRecentFiles(Path path) {
+        recentFiles.remove(path);
+        recentFiles.add(path);
+    }
+
     private void publishStatus(String command, Path path) {
         Map<String, Object> payload = new java.util.HashMap<>();
         payload.put("command", command);
         payload.put("file", path);
         eventBus.publish(new Event(EventType.COMMAND_EXECUTED, payload));
+    }
+
+    /**
+     * 仅在 WorkspaceImpl 内部使用，将当前 openFiles/activePath 等状态序列化为字符串。
+     */
+    private String serializeState() {
+        List<WorkspaceState.Entry> entries = openFiles.values().stream()
+                .map(file -> new WorkspaceState.Entry(file.getPath(), file.getEditor().isModified(), file.isLoggingEnabled()))
+                .toList();
+        WorkspaceState state = new WorkspaceState(activePath, entries);
+        return state.serialize();
+    }
+
+    /**
+     * 仅在 WorkspaceImpl 内部使用，根据序列化字符串还原 WorkspaceState。
+     */
+    private WorkspaceState deserializeState(String serialized) {
+        return WorkspaceState.deserialize(serialized);
     }
 }
 

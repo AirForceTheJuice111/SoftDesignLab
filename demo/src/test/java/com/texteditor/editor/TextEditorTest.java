@@ -47,6 +47,14 @@ class TextEditorTest {
     }
 
     @Test
+    @DisplayName("command replace: empty string equals delete")
+    void replaceWithEmptyStringEqualsDelete() {
+        TextEditor editor = new TextEditor(List.of("hello world"));
+        editor.replace(1, 7, 5, ""); // Replace "world" with empty string
+        assertEquals(List.of("hello "), editor.snapshot());
+    }
+
+    @Test
     @DisplayName("command show: print line range")
     void showRange() {
         TextEditor editor = new TextEditor(List.of("a", "b", "c"));
@@ -59,6 +67,30 @@ class TextEditorTest {
     void insertOutOfBoundsThrows() {
         TextEditor editor = new TextEditor(List.of("abc"));
         assertThrows(IllegalArgumentException.class, () -> editor.insert(2, 1, "x"));
+    }
+
+    @Test
+    @DisplayName("command delete: throw when line number out of range")
+    void deleteLineOutOfBoundsThrows() {
+        TextEditor editor = new TextEditor(List.of("hello"));
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> editor.delete(5, 1, 1));
+        assertEquals("行号越界", ex.getMessage());
+    }
+
+    @Test
+    @DisplayName("command delete: throw when column number out of range")
+    void deleteColumnOutOfBoundsThrows() {
+        TextEditor editor = new TextEditor(List.of("hello"));
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> editor.delete(1, 10, 1));
+        assertEquals("列号越界", ex.getMessage());
+    }
+
+    @Test
+    @DisplayName("command delete: throw when delete length exceeds line end")
+    void deleteLengthExceedsLineEndThrows() {
+        TextEditor editor = new TextEditor(List.of("hello"));
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> editor.delete(1, 3, 10));
+        assertEquals("删除长度超出行尾", ex.getMessage());
     }
 
     @Test

@@ -32,59 +32,69 @@
   + 验证命令参数有效性
   + 调用Workspace、Editor或Logging模块处理命令
   + 处理命令执行后的状态更新
+  + 管理命令历史（通过CommandHistory）
 + 关键方法：
-  + executeCommand(String command)
-  + parseCommand(String input)
+  + process(String input) → 处理用户输入的命令
+  + persistWorkspaceState() → 持久化工作区状态
+  + handleLoad/handleSave/handleAppend等 → 各命令的处理方法
 
 ### 1.2 Workspace (工作区)
 + 职责：管理当前会话的全局状态，协调命令与编辑器之间的交互
 + 功能：
-  + 管理已打开的文件列表
+  + 管理已打开的文件列表（通过Map<Path, WorkspaceFile>）
   + 管理当前活动文件
   + 管理文件修改状态
   + 管理日志开关状态
   + 处理文件加载/保存/关闭等操作
-  + 状态持久化与恢复
+  + 状态持久化与恢复（通过备忘录模式）
 + 关键方法：
-  + loadFile(String filePath)
+  + loadFile(String filePath) → 返回WorkspaceFile
+  + initFile(String filePath, boolean withLog) → 创建新缓冲区
   + saveFile(String filePath)
   + saveAllFiles()
-  + closeFile(String filePath)
-  + switchActiveFile(String filePath)
-  + saveState()→ 返回Memento对象
-  + loadState(Memento memento)
+  + closeFile(String filePath, boolean forceSave)
+  + switchActiveFile(String filePath) → 返回WorkspaceFile
+  + getActiveFile() → 返回Optional<WorkspaceFile>
+  + saveState() → 返回WorkspaceMemento对象
+  + loadState(WorkspaceMemento memento)
+  + serializeState() / deserializeState() → 私有方法，负责状态序列化
 
 ### 1.3 Editor (编辑器)
 + 职责：负责具体的文本编辑操作
 + 功能：
-  + 使用行数组(List)存储文本
+  + 使用行数组(List<String>)存储文本
   + 实现基本文本编辑操作（append, insert, delete, replace）
   + 实现文本显示操作（show）
   + 标记文件修改状态
+  + 提供快照和恢复功能（用于undo/redo）
   + 不直接管理undo/redo历史（由CommandHistory负责）
 
 + 关键方法：
   + append(String text)
-  + insert(int line, int col, String text)
-  + delete(int line, int col, int len)
-  + replace(int line, int col, int len, String text)
-  + show(int startLine, int endLine)
+  + insert(int line, int column, String text)
+  + delete(int line, int column, int length)
+  + replace(int line, int column, int length, String text)
+  + show(Integer startLine, Integer endLine) → 返回格式化字符串
   + isModified()
   + setModified(boolean modified)
-  + getContent() → 返回内容列表
+  + snapshot() → 返回List<String>内容列表
+  + restore(List<String> lines) → 恢复内容
 
 ### 1.4  Logging (日志模块)
 + 职责：记录每一次命令执行，包括执行的时间戳
 + 功能：
+  + 实现Observer接口，订阅COMMAND_EXECUTED事件
   + 记录命令执行日志（通过EventBus订阅事件）
-  + 自动识别`# log`标记的文件
+  + 自动识别`# log`标记的文件（由Workspace处理）
   + 持久化日志到`.filename.log`文件
   + 提供日志查看功能
+  + 支持会话划分（每次启动新会话）
 + 关键方法：
-  + logCommand(String command, String parameters, long timestamp)
-  + enableLogging(String filePath)
-  + disableLogging(String filePath)
-  + getLog(String filePath) → 返回日志内容
+  + update(Event event) → Observer接口方法，处理事件
+  + enable(Path file) → 启用文件日志
+  + disable(Path file) → 禁用文件日志
+  + readLog(Path file) → 返回日志内容字符串
+  + resolveLogPath(Path file) → 解析日志文件路径
 
 ### 1.5 EventBus (事件总线)
 + 职责：作为事件发布/订阅的中心，实现模块间解耦
@@ -94,37 +104,67 @@
   + 事件分发
 + 关键方法：
   + publish(Event event)
-  + subscribe(String eventType, Observer observer)
-  + unsubscribe(String eventType, Observer observer)
+  + subscribe(EventType type, Observer observer)
+  + unsubscribe(EventType type, Observer observer)
++ 实现类：
+  + SimpleEventBus → 使用Map<EventType, List<Observer>>管理订阅关系
 
 ### 1.6 CommandHistory (命令历史)
 + 职责：管理undo/redo历史
 + 功能：
-  + 存储命令历史
+  + 存储命令历史（使用Deque实现栈结构）
   + 实现undo/redo功能
   + 管理命令的执行和撤销
+  + 只记录可撤销的命令（通过isUndoable()判断）
 + 关键方法：
-  + addCommand(Command command)
-  + undo()
-  + redo()
-  + clear()
+  + record(Command command) → 记录命令到undo栈
+  + undo() → 撤销上一条命令，返回boolean
+  + redo() → 重做上一条撤销的命令，返回boolean
+  + clear() → 清空历史栈
 
-### 1.7 Memento (备忘录)
-+ 职责：用于保存和恢复工作区状态
+### 1.7 WorkspaceMemento (备忘录)
++ 职责：封装工作区状态的序列化字符串（标准备忘录模式）
 + 功能：
-  + 保存工作区状态（序列化为字符串或字节流）
-  + 恢复工作区状态（反序列化）
+  + 仅保存序列化后的状态字符串
+  + 不暴露WorkspaceImpl的内部实现细节
 + 关键方法：
-  + getState() → 返回状态字符串
-  + setState(String state) → 设置状态字符串
+  + getSerializedState() → 返回状态字符串
+
+### 1.8 WorkspaceCaretaker (备忘录管理者)
++ 职责：管理WorkspaceMemento的保存和提供（标准备忘录模式）
++ 功能：
+  + 保存备忘录历史
+  + 提供最新状态
+  + 支持状态回退（可选）
++ 关键方法：
+  + saveState(WorkspaceMemento memento) → 保存备忘录
+  + getLatestState() → 获取最新状态
+  + popPreviousState() → 弹出上一个状态（可选）
+
+### 1.9 WorkspaceState (工作区状态)
++ 职责：工作区状态的序列化和反序列化
++ 功能：
+  + 将工作区状态序列化为字符串
+  + 从字符串反序列化为工作区状态
++ 关键方法：
+  + serialize() → 返回序列化字符串
+  + deserialize(String raw) → 静态方法，反序列化
 
 
 ## 2.接口与类设计
 我目前设计的接口或类如下，如果需要新的接口或类请你自己添加。
 ### 2.1 事件类
 ```java
-public class Event{
-  //具体代码实现过程中添加
+public class Event {
+    private final EventType type;
+    private final Instant timestamp;
+    private final Map<String, Object> payload;
+    
+    public Event(EventType type, Map<String, Object> payload);
+    public EventType getType();
+    public Instant getTimestamp();
+    public Map<String, Object> getPayload();
+    public <T> T get(String key, Class<T> clazz);
 }
 ```
 ### 2.2 观察者接口(Observer)
@@ -138,174 +178,234 @@ public interface Observer {
 public interface Command {
     void execute();
     void undo();
+    boolean isUndoable();
+    String name();
+    String args();
 }
 ```
 ### 2.4 工作区接口
 ```java
 public interface Workspace {
-    void loadFile(String filePath);
-    void saveFile(String filePath);
-    void saveAllFiles();
-    void closeFile(String filePath);
-    void switchActiveFile(String filePath);
+    WorkspaceFile loadFile(String filePath) throws IOException;
+    WorkspaceFile initFile(String filePath, boolean withLog) throws IOException;
+    void saveFile(String filePath) throws IOException;
+    void saveAllFiles() throws IOException;
+    void closeFile(String filePath, boolean forceSave) throws IOException;
+    WorkspaceFile switchActiveFile(String filePath);
+    Optional<WorkspaceFile> getActiveFile();
+    List<WorkspaceFile> getOpenFiles();
     Editor getActiveEditor();
-    List<Editor> getFileList();
-    void enableLogging(String filePath);
+    void enableLogging(String filePath) throws IOException;
     void disableLogging(String filePath);
-    Memento saveState();
-    void loadState(Memento memento);
+    WorkspaceMemento saveState();
+    void loadState(WorkspaceMemento memento) throws IOException;
+    Path getStateFilePath();
 }
 ```
 ### 2.5 编辑器接口（Editor）
 ```java
 public interface Editor {
     void append(String text);
-    void insert(int line, int col, String text);
-    void delete(int line, int col, int len);
-    void replace(int line, int col, int len, String text);
-    String show(int startLine, int endLine);
+    void insert(int line, int column, String text);
+    void delete(int line, int column, int length);
+    void replace(int line, int column, int length, String text);
+    String show(Integer startLine, Integer endLine);
     boolean isModified();
     void setModified(boolean modified);
-    List<String> getContent();
+    List<String> snapshot();
+    void restore(List<String> lines);
 }
 ```
 ### 2.6 事件总线接口（EventBus）
 ```java
 public interface EventBus {
     void publish(Event event);
-    void subscribe(String eventType, Observer observer);
-    void unsubscribe(String eventType, Observer observer);
+    void subscribe(EventType type, Observer observer);
+    void unsubscribe(EventType type, Observer observer);
 }
 ```
-### 2.7 备忘录类(Memento)
+
+### 2.7 事件类型枚举（EventType）
 ```java
-public class Memento {
-    private String state;
+public enum EventType {
+    COMMAND_EXECUTED,
+    SESSION_STARTED,
+    SESSION_ENDED
+}
+```
+### 2.8 备忘录类（WorkspaceMemento）
+```java
+public class WorkspaceMemento {
+    private final String serializedState;
     
-    public Memento(String state) {
-        this.state = state;
+    public WorkspaceMemento(String serializedState) {
+        this.serializedState = serializedState;
     }
     
-    public String getState() {
-        return state;
+    public String getSerializedState() {
+        return serializedState;
     }
+}
+```
+
+### 2.9 备忘录管理者（WorkspaceCaretaker）
+```java
+public class WorkspaceCaretaker {
+    private final List<WorkspaceMemento> history = new ArrayList<>();
     
-    public void setState(String state) {
-        this.state = state;
-    }
+    public void saveState(WorkspaceMemento memento);
+    public WorkspaceMemento getLatestState();
+    public WorkspaceMemento popPreviousState();
+}
+```
+
+### 2.10 工作区文件封装（WorkspaceFile）
+```java
+public class WorkspaceFile {
+    private final Path path;
+    private final Editor editor;
+    private boolean loggingEnabled;
+    
+    // getter/setter 方法
+}
+```
+
+### 2.11 工作区状态（WorkspaceState）
+```java
+public class WorkspaceState {
+    private final Path activeFile;
+    private final List<Entry> entries;
+    
+    public String serialize();
+    public static WorkspaceState deserialize(String raw);
+    
+    public record Entry(Path path, boolean modified, boolean loggingEnabled) {}
 }
 ```
 
 ## 3.设计模式应用
 ### 3.1 工作区模块
 + 备忘录模式 (Memento)：
-  + Memento 类用于保存工作区状态
-  + Workspace 使用 Memento 保存和恢复状态
+  + `WorkspaceMemento` 类用于保存工作区状态（仅封装序列化后的状态字符串）
+  + `WorkspaceImpl` 作为发起人（Originator），负责创建和恢复状态
+    + `saveState()` 方法调用 `serializeState()` 将内部状态序列化，返回 `WorkspaceMemento`
+    + `loadState(WorkspaceMemento)` 方法从备忘录中恢复状态
+  + `WorkspaceCaretaker` 作为管理者（Caretaker），负责保存和管理备忘录
+  + `WorkspaceState` 用于状态序列化和反序列化
   + 用于实现工作区状态的持久化和恢复
-  + **关键点：** Memento只保存工作区状态（文件列表、活动文件、日志开关状态等），不包含undo/redo历史
+  + **关键点：** 备忘录只保存工作区状态（文件列表、活动文件、日志开关状态等），不包含undo/redo历史
 + 观察者模式 (Observer)：
-  + EventBus 作为事件总线，发布状态变化事件
-  + Logging 作为观察者订阅事件
-  + Workspace作为观察者订阅文件修改事件
+  + `EventBus` 作为事件总线，发布状态变化事件
+  + `LoggingService` 作为观察者订阅 `COMMAND_EXECUTED` 事件
+  + `WorkspaceImpl` 在操作后通过 `publishStatus()` 发布事件
   + 实现了模块间的解耦和事件通知机制
 
 ### 3.2 编辑器模块 (Editor)
 + 命令模式 (Command)：
-  + Command 接口定义命令的执行和撤销方法
-  + AppendCommand, InsertCommand 等具体命令实现
-  + CommandHistory 管理命令历史，实现undo/redo功能
+  + `Command` 接口定义命令的执行和撤销方法，以及 `isUndoable()`, `name()`, `args()` 方法
+  + `AbstractTextCommand` 作为抽象基类，提供快照和恢复机制
+  + `AppendCommand`, `InsertCommand`, `DeleteCommand`, `ReplaceCommand` 等具体命令实现
+  + `CommandHistory` 管理命令历史栈，实现undo/redo功能
   + 用于实现文本编辑操作的undo/redo功能
 + 装饰器模式 (Decorator)：
-  + EditorDecorator 作为装饰器基类
-  + LoggingEditorDecorator 添加日志功能的装饰器
+  + `EditorDecorator` 作为装饰器基类，包装 `Editor` 接口
+  + `NormalizedEditorDecorator` 作为具体装饰器，统一换行符处理
   + 用于扩展编辑器功能而不修改原有代码
-  + **关键点：** 装饰器模式用于添加日志功能，但不修改Editor接口
+  + **关键点：** 装饰器模式便于未来扩展（如XML编辑器），当前用于文本规范化，不修改Editor接口
 
 ### 3.3 日志模块 (Logging)
 + 观察者模式 (Observer)：
-  + Logging 作为观察者订阅命令执行事件
-  + EventBus 发布命令执行事件
+  + `LoggingService` 实现 `Observer` 接口，作为观察者订阅 `COMMAND_EXECUTED` 事件
+  + `EventBus` 发布命令执行事件
+  + `LoggingService.update(Event event)` 方法处理事件，将命令记录到 `.filename.log` 文件
   + 用于实现日志记录功能
 
 
 ## 4.依赖关系
-我目前只想到的详细依赖关系，具体实现时如果有新的模块需要依赖其他模块，请你自己添加。
 + CommandProcessor 依赖于：
-  + Workspace：处理工作区相关命令
-  + Editor：处理编辑相关命令
-  + Logging：处理日志相关命令
-  + CommandHistory（管理undo/redo）
-+ Workspace 依赖于：
-  + EventBus：发布状态变化事件
-  + Memento：用于状态持久化
-+ Editor 依赖于：
-  + EventBus：发布编辑操作事件
-+ Logging 依赖于：
-  + EventBus：订阅命令执行事件
-CommandHistory 依赖于：
-  + Command：管理命令历史
+  + `Workspace`：处理工作区相关命令（load, save, init, close, edit等）
+  + `CommandHistory`：管理undo/redo历史
+  + `EventBus`：发布命令执行事件
+  + `LoggingService`：处理日志相关命令（log-on, log-off, log-show）
+  + `WorkspaceCaretaker`：管理备忘录的保存和恢复
++ WorkspaceImpl 依赖于：
+  + `EventBus`：发布状态变化事件（通过 `publishStatus()` 方法）
+  + `LoggingService`：启用/禁用文件日志
+  + `WorkspaceMemento`：用于状态持久化（备忘录对象）
+  + `WorkspaceState`：状态序列化和反序列化
+  + `Editor`：通过 `WorkspaceFile` 封装编辑器实例
++ Editor (TextEditor) 依赖于：
+  + 无外部依赖（纯数据操作）
++ EditorDecorator 依赖于：
+  + `Editor`：包装编辑器实例
++ CommandHistory 依赖于：
+  + `Command`：管理命令历史栈
++ LoggingService 依赖于：
+  + `EventBus`：订阅 `COMMAND_EXECUTED` 事件
+  + `Observer`：实现观察者接口
++ EventBus (SimpleEventBus) 依赖于：
+  + `Event`：事件对象
+  + `EventType`：事件类型枚举
+  + `Observer`：观察者接口
 
 
 基于我的架构设计，项目代码仓库的结构应该如下所示：
 ```bash
-text-editor/
-├── src/
-│   ├── main/
-│   │   ├── java/
-│   │   │   └── com/
-│   │   │       └── texteditor/
-│   │   │           ├── command/
-│   │   │           │   ├── Command.java
-│   │   │           │   ├── CommandProcessor.java
-│   │   │           │   ├── CommandHistory.java
-│   │   │           │   ├── CommandFactory.java
-│   │   │           │   └── commands/
-│   │   │           │       ├── OpenCommand.java
-│   │   │           │       ├── SaveCommand.java
-│   │   │           │       ├── SaveAsCommand.java
-│   │   │           │       ├── CloseCommand.java
-│   │   │           │       ├── SwitchCommand.java
-│   │   │           │       ├── AppendCommand.java
-│   │   │           │       ├── InsertCommand.java
-│   │   │           │       ├── DeleteCommand.java
-│   │   │           │       ├── ReplaceCommand.java
-│   │   │           │       ├── ShowCommand.java
-│   │   │           │       ├── UndoCommand.java
-│   │   │           │       ├── RedoCommand.java
-│   │   │           │       ├── LogCommand.java
-│   │   │           │       ├── NoLogCommand.java
-│   │   │           │       ├── StatusCommand.java
-│   │   │           │       ├── QuitCommand.java
-│   │   │           │       ├── HelpCommand.java
-│   │   │           │       └── ListCommand.java
-│   │   │           ├── workspace/
-│   │   │           │   ├── Workspace.java
-│   │   │           │   ├── WorkspaceImpl.java
-│   │   │           │   ├── Memento.java
-│   │   │           │   └── WorkspaceInterface.java
-│   │   │           ├── editor/
-│   │   │           │   ├── Editor.java
-│   │   │           │   ├── EditorImpl.java
-│   │   │           │   ├── LoggingEditorDecorator.java
-│   │   │           │   └── EditorInterface.java
-│   │   │           ├── logging/
-│   │   │           │   ├── Logging.java
-│   │   │           │   └── LoggingImpl.java
-│   │   │           ├── eventbus/
-│   │   │           │   ├── EventBus.java
-│   │   │           │   └── EventBusImpl.java
-│   │   │           └── Main.java
-│   │   └── resources/
-│   │       └── log4j.properties
-│   └── test/
-│       └── java/
-│           └── com/
-│               └── texteditor/
-│                   ├── command/
-│                   ├── workspace/
-│                   ├── editor/
-│                   └── ...
-├── pom.xml
-├── README.md
-└── LICENSE
+Soft_Design_lab/
+├── demo/                          # Maven 项目模块
+│   ├── src/
+│   │   ├── main/
+│   │   │   ├── java/
+│   │   │   │   └── com/
+│   │   │   │       └── texteditor/
+│   │   │   │           ├── command/
+│   │   │   │           │   ├── Command.java
+│   │   │   │           │   ├── CommandProcessor.java
+│   │   │   │           │   ├── CommandHistory.java
+│   │   │   │           │   ├── AbstractTextCommand.java
+│   │   │   │           │   └── commands/
+│   │   │   │           │       ├── AppendCommand.java
+│   │   │   │           │       ├── InsertCommand.java
+│   │   │   │           │       ├── DeleteCommand.java
+│   │   │   │           │       └── ReplaceCommand.java
+│   │   │   │           ├── workspace/
+│   │   │   │           │   ├── Workspace.java
+│   │   │   │           │   ├── WorkspaceImpl.java
+│   │   │   │           │   ├── WorkspaceMemento.java
+│   │   │   │           │   ├── WorkspaceCaretaker.java
+│   │   │   │           │   ├── WorkspaceFile.java
+│   │   │   │           │   └── WorkspaceState.java
+│   │   │   │           ├── editor/
+│   │   │   │           │   ├── Editor.java
+│   │   │   │           │   ├── TextEditor.java
+│   │   │   │           │   ├── EditorDecorator.java
+│   │   │   │           │   └── NormalizedEditorDecorator.java
+│   │   │   │           ├── logging/
+│   │   │   │           │   └── LoggingService.java
+│   │   │   │           ├── event/
+│   │   │   │           │   ├── Event.java
+│   │   │   │           │   ├── EventBus.java
+│   │   │   │           │   ├── EventType.java
+│   │   │   │           │   ├── Observer.java
+│   │   │   │           │   └── SimpleEventBus.java
+│   │   │   │           └── Main.java
+│   │   │   └── resources/
+│   │   └── test/
+│   │       └── java/
+│   │           └── com/
+│   │               └── texteditor/
+│   │                   ├── command/
+│   │                   │   └── CommandHistoryTest.java
+│   │                   ├── workspace/
+│   │                   │   └── WorkspaceImplTest.java
+│   │                   ├── editor/
+│   │                   │   └── TextEditorTest.java
+│   │                   ├── logging/
+│   │                   │   └── LoggingServiceTest.java
+│   │                   └── support/
+│   │                       └── ConsoleLoggingExtension.java
+│   └── pom.xml
+├── README.md                       # 项目运行说明文档
+├── TESTING.md                      # 测试文档
+└── LabStructure.md                 # 软件架构设计文档
 ```
