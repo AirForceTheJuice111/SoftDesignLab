@@ -48,7 +48,13 @@ TEST-*.xml
 *.txt
 
 #pdf文件
-*.pdf
+lab1.pdf
 
 #.editor_workspace
 .editor_workspace/
+
+#忽略图片文件
+*.png
+
+#忽略jpg文件
+*.jpg

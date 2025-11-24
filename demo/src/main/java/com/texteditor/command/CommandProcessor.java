@@ -26,6 +26,28 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Scanner;
 
+/**
+ * 命令处理器
+ * 
+ * <p>负责解析用户输入的命令，将命令分发给相应的模块处理。
+ * 支持18个命令：load、save、init、close、edit、editor-list、dir-tree、
+ * append、insert、delete、replace、show、undo、redo、log-on、log-off、log-show、exit。
+ * 
+ * <p>核心职责：
+ * <ul>
+ *   <li>解析命令和参数（支持带引号的字符串参数）</li>
+ *   <li>验证命令参数有效性</li>
+ *   <li>调用Workspace、Editor或Logging模块处理命令</li>
+ *   <li>管理命令执行流程（通过文件的CommandHistory管理undo/redo）</li>
+ *   <li>发布命令执行事件（供LoggingService订阅）</li>
+ * </ul>
+ * 
+ * <p>设计要点：
+ * <ul>
+ *   <li>每个WorkspaceFile拥有独立的CommandHistory，undo/redo操作从活动文件获取</li>
+ *   <li>通过EventBus发布COMMAND_EXECUTED事件，实现与Logging模块的解耦</li>
+ * </ul>
+ */
 public class CommandProcessor {
     private final Workspace workspace;
     private final EventBus eventBus;
@@ -45,12 +67,19 @@ public class CommandProcessor {
         this.caretaker = caretaker;
     }
 
+    /**
+     * 处理用户输入的命令
+     * 
+     * @param input 用户输入的原始命令字符串
+     * @return true表示继续运行，false表示需要退出程序
+     */
     public boolean process(String input) {
         String trimmed = input == null ? "" : input.trim();
         if (trimmed.isEmpty()) {
             return true;
         }
         try {
+            // 提取命令名称（第一个单词，不区分大小写）
             String command = trimmed.split("\\s+")[0].toLowerCase(Locale.ROOT);
             switch (command) {
                 case "load" -> handleLoad(trimmed.substring(4).trim());
@@ -82,17 +111,30 @@ public class CommandProcessor {
         return true;
     }
 
+    /**
+     * 持久化工作区状态到文件
+     * 
+     * <p>使用Memento模式：
+     * <ol>
+     *   <li>调用Workspace.saveState()创建WorkspaceMemento</li>
+     *   <li>通过WorkspaceCaretaker管理备忘录</li>
+     *   <li>将序列化状态写入.editor_workspace文件</li>
+     * </ol>
+     */
     public void persistWorkspaceState() {
         try {
+            // 创建备忘录（Originator创建Memento）
             var memento = workspace.saveState();
             if (memento == null || memento.getSerializedState() == null) {
                 return;
             }
+            // Caretaker保存备忘录
             caretaker.saveState(memento);
             var latest = caretaker.getLatestState();
             if (latest == null) {
                 return;
             }
+            // 将序列化状态写入文件
             Path stateFile = workspace.getStateFilePath();
             Files.writeString(stateFile, latest.getSerializedState(), StandardCharsets.UTF_8,
                     StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
@@ -271,8 +313,15 @@ public class CommandProcessor {
         System.out.println(output);
     }
 
+    /**
+     * 处理undo命令
+     * 
+     * <p>从活动文件的CommandHistory执行undo操作。
+     * 每个文件拥有独立的undo栈，互不影响。
+     */
     private void handleUndo() {
         WorkspaceFile activeFile = requireActiveFile();
+        // 从活动文件的CommandHistory获取undo栈
         CommandHistory history = activeFile.getCommandHistory();
         if (history.undo()) {
             System.out.println("已撤销上一条编辑命令");
@@ -281,8 +330,15 @@ public class CommandProcessor {
         }
     }
 
+    /**
+     * 处理redo命令
+     * 
+     * <p>从活动文件的CommandHistory执行redo操作。
+     * 每个文件拥有独立的redo栈，互不影响。
+     */
     private void handleRedo() {
         WorkspaceFile activeFile = requireActiveFile();
+        // 从活动文件的CommandHistory获取redo栈
         CommandHistory history = activeFile.getCommandHistory();
         if (history.redo()) {
             System.out.println("已重做上一条撤销命令");
@@ -329,10 +385,24 @@ public class CommandProcessor {
         System.out.println("已退出程序");
     }
 
+    /**
+     * 执行文本编辑命令
+     * 
+     * <p>执行流程：
+     * <ol>
+     *   <li>执行命令</li>
+     *   <li>将命令记录到文件的CommandHistory（用于undo/redo）</li>
+     *   <li>发布COMMAND_EXECUTED事件（供LoggingService订阅记录日志）</li>
+     * </ol>
+     * 
+     * @param command 要执行的命令
+     * @param file 关联的工作区文件
+     */
     private void executeTextCommand(Command command, WorkspaceFile file) {
         command.execute();
-        // 使用文件的独立CommandHistory
+        // 使用文件的独立CommandHistory，确保每个文件的undo/redo互不影响
         file.getCommandHistory().record(command);
+        // 发布命令执行事件，供LoggingService订阅
         Map<String, Object> payload = new HashMap<>();
         payload.put("command", command.name());
         payload.put("args", command.args());
@@ -360,6 +430,23 @@ public class CommandProcessor {
         return requireActiveFile();
     }
 
+    /**
+     * 将输入字符串解析为token列表
+     * 
+     * <p>支持带引号的字符串参数，引号内的内容（包括空字符串）会被作为一个token。
+     * 例如："replace 1:1 5 \"\"" 会被解析为 ["replace", "1:1", "5", ""]。
+     * 
+     * <p>解析规则：
+     * <ul>
+     *   <li>引号外的空白字符作为分隔符</li>
+     *   <li>引号内的内容（包括空白字符和空字符串）作为一个整体token</li>
+     *   <li>空字符串""会被正确识别为一个token</li>
+     * </ul>
+     * 
+     * @param input 输入字符串
+     * @return token列表
+     * @throws IllegalArgumentException 如果引号未正确闭合
+     */
     private List<String> tokenize(String input) {
         List<String> tokens = new ArrayList<>();
         StringBuilder current = new StringBuilder();
@@ -369,6 +456,7 @@ public class CommandProcessor {
             if (ch == '"') {
                 if (inQuotes) {
                     // 遇到结束引号，将引号内的内容（即使是空的）作为 token 添加
+                    // 这允许replace命令使用空字符串""作为替换文本
                     tokens.add(current.toString());
                     current.setLength(0);
                 }
@@ -376,6 +464,7 @@ public class CommandProcessor {
                 continue;
             }
             if (Character.isWhitespace(ch) && !inQuotes) {
+                // 引号外的空白字符作为分隔符
                 if (current.length() > 0) {
                     tokens.add(current.toString());
                     current.setLength(0);
